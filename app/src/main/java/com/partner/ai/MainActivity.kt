@@ -133,6 +133,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         gap: 6px;
                         justify-content: center;
                         flex-wrap: wrap;
+                        margin-bottom: 8px;
                     }
                     button {
                         border: 1px solid #6366f1;
@@ -151,14 +152,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         background: #9333ea;
                         border-color: #e9d5ff;
                     }
-                    .alarm-box {
+                    .alarm-box, .workspace-box {
                         background: #191a3b;
                         border: 1px solid #818cf8;
                         border-radius: 10px;
                         padding: 8px;
                         margin-bottom: 8px;
                     }
-                    .alarm-head {
+                    .alarm-head, .ws-title {
                         display: flex;
                         justify-content: space-between;
                         align-items: center;
@@ -167,10 +168,22 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         color: #ddd6fe;
                         margin-bottom: 4px;
                     }
-                    .order-text {
+                    .order-text, .ws-saved {
                         font-size: 10px;
                         color: #f8fafc;
                         line-height: 1.35;
+                        margin-bottom: 6px;
+                    }
+                    input {
+                        width: 100%;
+                        box-sizing: border-box;
+                        padding: 6px 8px;
+                        border-radius: 8px;
+                        border: 1px solid #475569;
+                        background: #0f172a;
+                        color: #ffffff;
+                        font-size: 11px;
+                        margin-bottom: 6px;
                     }
                 </style>
             </head>
@@ -192,7 +205,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
                 <div class="voice-box">
                     <div id="voiceLabel" class="voice-title">Voice: Status Indicator (Deep Voice)</div>
-                    <div class="row">
+                    <div class="row" style="margin-bottom:0;">
                         <button id="btnDeep" class="active-deep" onclick="chooseVoice('Deep Voice')">Deep Voice</button>
                         <button id="btnCute" onclick="chooseVoice('Cute Voice')">Cute Voice</button>
                     </div>
@@ -207,12 +220,23 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 </div>
 
                 <div class="row">
-                    <button onclick="triggerModule('Inventions & Ideas')">Inventions & Ideas</button>
-                    <button onclick="triggerModule('Style & Skincare')">Style & Skincare</button>
-                    <button onclick="triggerModule('Trip & Pro Mode')">Trip & Pro Mode</button>
+                    <button onclick="openModule('Inventions & Ideas')">Inventions & Ideas</button>
+                    <button onclick="openModule('Goal Investor & Savings')">Goal Investor</button>
+                    <button onclick="openModule('Style & Skincare')">Style & Skincare</button>
+                    <button onclick="openModule('Govt Schemes Guide')">Schemes Guide</button>
+                    <button onclick="openModule('Trip & Pro Mode')">Trip & Pro</button>
+                </div>
+
+                <div class="workspace-box">
+                    <div id="wsTitle" class="ws-title">Module: Inventions & Ideas</div>
+                    <div id="wsSaved" class="ws-saved">Saved Note: None yet</div>
+                    <input id="wsInput" type="text" placeholder="Write idea, goal, style plan, scheme or trip note..." />
+                    <button onclick="saveModuleNote()">Save & Speak</button>
                 </div>
 
                 <script>
+                    let currentModule = 'Inventions & Ideas';
+
                     function selectPartner(name) {
                         document.getElementById('cardBoy').className = 'partner-card';
                         document.getElementById('cardGirl').className = 'partner-card';
@@ -250,9 +274,22 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         document.getElementById('btnAlarm').innerText = isOn ? 'Alarm: ON' : 'Alarm: OFF';
                     }
 
-                    function triggerModule(moduleName) {
+                    function openModule(moduleName) {
+                        currentModule = moduleName;
+                        document.getElementById('wsTitle').innerText = 'Module: ' + moduleName;
                         if (window.AndroidBridge) {
-                            AndroidBridge.onModuleClicked(moduleName);
+                            AndroidBridge.onModuleOpened(moduleName);
+                        }
+                    }
+
+                    function setSavedNoteDisplay(noteText) {
+                        document.getElementById('wsSaved').innerText = 'Saved Note: ' + (noteText && noteText.length > 0 ? noteText : 'None yet');
+                    }
+
+                    function saveModuleNote() {
+                        const val = document.getElementById('wsInput').value;
+                        if (window.AndroidBridge) {
+                            AndroidBridge.onSaveModuleNote(currentModule, val);
                         }
                     }
                 </script>
@@ -288,6 +325,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
 
         alarmHandler.post(hourlyCheckRunnable)
+    }
+
+    private fun escapeJs(raw: String): String {
+        return raw.replace("\\", "\\\\").replace("'", "\\'").replace("\n", " ")
     }
 
     inner class AndroidBridge {
@@ -326,13 +367,34 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
 
         @JavascriptInterface
-        fun onModuleClicked(moduleName: String) {
+        fun onModuleOpened(moduleName: String) {
             runOnUiThread {
-                val msg = when (moduleName) {
-                    "Inventions & Ideas" -> "Inventions & Ideas: Log new prototype or smart tool idea"
-                    "Style & Skincare" -> "Style & Skincare: Daily grooming, outfit & skin routine"
-                    "Trip & Pro Mode" -> "Trip & Pro Mode: Route planning & high-focus mode"
-                    else -> "$moduleName opened"
+                val prefs = getSharedPreferences("ai_partner_prefs", Context.MODE_PRIVATE)
+                val savedNote = prefs.getString("note_$moduleName", "") ?: ""
+                val safeNote = escapeJs(savedNote)
+                avatarWebView.evaluateJavascript("setSavedNoteDisplay('$safeNote')", null)
+                val msg = if (savedNote.isNotEmpty()) {
+                    "$moduleName opened. Saved: $savedNote"
+                } else {
+                    "$moduleName opened"
+                }
+                statusText.text = msg
+                speak(msg)
+            }
+        }
+
+        @JavascriptInterface
+        fun onSaveModuleNote(moduleName: String, note: String) {
+            runOnUiThread {
+                val cleaned = note.trim()
+                val prefs = getSharedPreferences("ai_partner_prefs", Context.MODE_PRIVATE)
+                prefs.edit().putString("note_$moduleName", cleaned).apply()
+                val safeNote = escapeJs(cleaned)
+                avatarWebView.evaluateJavascript("setSavedNoteDisplay('$safeNote')", null)
+                val msg = if (cleaned.isNotEmpty()) {
+                    "Saved in $moduleName: $cleaned"
+                } else {
+                    "Cleared note in $moduleName"
                 }
                 statusText.text = msg
                 speak(msg)
